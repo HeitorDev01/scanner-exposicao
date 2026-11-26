@@ -452,3 +452,38 @@ def analisar_email(info: dict) -> list[dict]:
             )
 
     return achados
+
+# ----------------------------------------------------------------------
+# JUNTANDO TUDO
+# ----------------------------------------------------------------------
+
+def executar_checagens(dominio: str, headers: dict) -> list[dict]:
+    """Roda as tres checagens e devolve os achados, do mais grave ao menos."""
+    info_cert = coletar_info_certificado(dominio)
+    info_email = coletar_registros_email(dominio)
+
+    achados = []
+    achados += analisar_certificado(info_cert)
+    achados += analisar_headers(headers, info_cert["status"])
+    achados += analisar_email(info_email)
+
+    achados.sort(key=lambda a: ORDEM_GRAVIDADE[a["gravidade"]])
+    return achados
+
+
+if __name__ == "__main__":
+    from http_info import get_http_headers
+
+    alvo = input("Digite o dominio (ex: example.com): ").strip().lower()
+
+    print("\nBuscando headers...")
+    cabecalhos = get_http_headers(alvo)
+
+    print("Rodando checagens (certificado, headers, e-mail)...\n")
+    resultado = executar_checagens(alvo, cabecalhos)
+
+    if not resultado:
+        print("Nenhum achado nas checagens realizadas.")
+    for item in resultado:
+        print(f"[{item['gravidade']}] {item['titulo']}")
+        print(f"    Como corrigir: {item['como_corrigir']}\n")
