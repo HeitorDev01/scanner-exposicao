@@ -361,3 +361,94 @@ def coletar_registros_email(dominio: str) -> dict:
         resultado["erro"] = str(erro) or type(erro).__name__
 
     return resultado
+
+def analisar_email(info: dict) -> list[dict]:
+    """Transforma os registros SPF/DMARC em achados."""
+    if info["erro"]:
+        return [
+            _achado(
+                "INFO",
+                "Checagem de e-mail nao concluida",
+                "Nao foi possivel consultar o DNS para verificar SPF e DMARC.",
+                "Sem essa consulta nao da para saber se o dominio esta protegido "
+                "contra falsificacao de e-mail.",
+                "Rode a verificacao novamente mais tarde.",
+            )
+        ]
+
+    achados = []
+    dominio = info["dominio"]
+    spf = info["spf"]
+    dmarc = info["dmarc"]
+
+    if not spf:
+        achados.append(
+            _achado(
+                "MEDIA",
+                "SPF ausente",
+                f"O dominio {dominio} nao tem registro SPF no DNS.",
+                "Qualquer pessoa pode enviar e-mails fingindo ser alguem do seu "
+                "dominio (golpes de falso boleto, falso pedido de pagamento). "
+                "Isso vale mesmo que o dominio nao envie e-mail.",
+                "Crie um registro TXT no DNS. Exemplo para quem usa o Google "
+                "Workspace: v=spf1 include:_spf.google.com ~all. Se o dominio "
+                "nunca envia e-mail: v=spf1 -all",
+            )
+        )
+    else:
+        partes = spf.lower().split()
+        if "+all" in partes or "all" in partes:
+            achados.append(
+                _achado(
+                    "ALTA",
+                    "SPF permite qualquer servidor enviar e-mail",
+                    "O registro SPF termina com '+all', que autoriza o mundo "
+                    "inteiro a enviar e-mail em nome do dominio.",
+                    "Na pratica o SPF existe mas nao protege nada.",
+                    "Troque o final do registro por '~all' (ou '-all' quando "
+                    "tiver certeza de todos os servidores que enviam e-mail).",
+                )
+            )
+        elif "?all" in partes:
+            achados.append(
+                _achado(
+                    "MEDIA",
+                    "SPF em modo neutro",
+                    "O registro SPF termina com '?all', que nao diz se e-mails "
+                    "de outros servidores devem ser aceitos ou rejeitados.",
+                    "A protecao contra falsificacao fica praticamente desligada.",
+                    "Troque o final do registro por '~all' ou '-all'.",
+                )
+            )
+
+    if not dmarc:
+        achados.append(
+            _achado(
+                "MEDIA",
+                "DMARC ausente",
+                f"O dominio {dominio} nao tem politica DMARC.",
+                "Sem DMARC, os provedores de e-mail nao sabem o que fazer com "
+                "mensagens falsificadas em nome do dominio, e voce nao recebe "
+                "nenhum aviso quando alguem tenta isso.",
+                "Crie um registro TXT em _dmarc." + dominio + " com, por exemplo: "
+                "v=DMARC1; p=none; rua=mailto:seu-email@" + dominio + " (comece "
+                "em 'none' para monitorar e endureca depois).",
+            )
+        )
+    else:
+        politica = re.search(r"(?:^|;)\s*p\s*=\s*(\w+)", dmarc.lower())
+        if politica and politica.group(1) == "none":
+            achados.append(
+                _achado(
+                    "BAIXA",
+                    "DMARC apenas monitorando",
+                    "A politica DMARC esta em 'p=none': ela observa, mas nao "
+                    "bloqueia e-mails falsificados.",
+                    "E um bom primeiro passo, mas a falsificacao do dominio "
+                    "continua passando.",
+                    "Depois de acompanhar os relatorios por algumas semanas, "
+                    "mude para p=quarantine e, por fim, p=reject.",
+                )
+            )
+
+    return achados
