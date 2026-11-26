@@ -30,3 +30,5 @@ import time
 
 import dns.exception
 import dns.resolver
+
+ORDEM_GRAVIDADE = {"ALTA": 0, "MEDIA": 1, "BAIXA": 2, "INFO": 3}
