@@ -38,107 +38,78 @@ CORES_GRAVIDADE = {
     "INFO": "#2c3e50",
 }
 
-
-def coletar_dados(dominio: str, autorizado_para_scan_ativo: bool = False, log=print) -> dict:
+def coletar_dados(dominio: str, autorizado_para_scan_ativo: bool = False) -> dict:
     """
-    Roda todos os modulos e junta tudo num dicionario so.
+    Roda os modulos anteriores e junta tudo num dicionario so.
 
-    Se alguma parte falhar (site fora do ar, Shodan sem resposta...), o
-    programa nao trava - registra que aquela parte nao pode ser verificada
-    e segue. Um relatorio parcial e melhor que nenhum.
+    Se alguma parte falhar (por exemplo o site estiver fora do ar,
+    ou o Shodan nao responder), o programa nao trava - so registra
+    que aquela parte especifica nao pode ser verificada e segue
+    com o resto. Um relatorio parcial e melhor que nenhum relatorio.
 
     Args:
         dominio: o dominio a verificar
-        autorizado_para_scan_ativo: so faz as checagens ativas (port scan,
-            enum de diretorios, sondagem de subdominios) se isso for True.
-        log: funcao pra onde mandar as mensagens de progresso. Por padrao
-            e o print() (usado pelo CLI). A interface web passa a propria,
-            que joga as mensagens pra tela ao vivo.
+        autorizado_para_scan_ativo: so faz a checagem ativa de portas
+            (active_scan.py) se isso for True - essa parte manda
+            trafego real pro alvo, entao exige confirmacao explicita.
     """
-    # --- Passivo: sempre roda (nao toca no alvo com intencao de sondar) ---
-    log("Buscando subdominios (crt.sh)...")
+    print("Buscando subdominios...")
     try:
         subdominios = find_subdomains(dominio)
     except requests.exceptions.RequestException as erro:
-        log(f"  Nao consegui buscar subdominios: {erro}")
+        print(f"  Nao consegui buscar subdominios: {erro}")
         subdominios = []
 
-    log("Resolvendo IP...")
+    print("Resolvendo IP...")
     try:
         ip = resolve_ip(dominio)
     except socket.gaierror as erro:
-        log(f"  Nao consegui resolver o IP: {erro}")
+        print(f"  Nao consegui resolver o IP: {erro}")
         ip = None
 
-    log("Buscando headers HTTP...")
+    print("Buscando headers HTTP...")
     headers = get_http_headers(dominio)  # ja devolve {} sozinho se falhar
     if not headers:
-        log("  O site nao respondeu (nem HTTPS nem HTTP) ou nao expos headers.")
+        print("  O site nao respondeu (nem HTTPS nem HTTP) ou nao expos headers.")
+
+    print("Rodando checagens de seguranca (certificado, headers, e-mail)...")
+    achados = executar_checagens(dominio, headers)
 
     portas_passivas = []
     cves_brutos = []
     if ip:
-        log("Consultando Shodan InternetDB...")
+        print("Consultando Shodan InternetDB...")
         try:
             info = get_internetdb_info(ip)
             portas_passivas = info.get("ports", [])
             cves_brutos = info.get("vulns", [])
         except requests.exceptions.RequestException as erro:
-            log(f"  Nao consegui consultar o InternetDB: {erro}")
+            print(f"  Nao consegui consultar o InternetDB: {erro}")
 
-    # --- Leve: analise de headers e TLS (uma conexao, igual navegador) ---
-    log("Analisando headers de seguranca...")
-    headers_seg = analisar_headers(headers)
-
-    log("Analisando configuracao TLS...")
-    tls = analisar_tls(dominio)
-
-    # --- Ativo: so com autorizacao confirmada ---
     portas_ativas = []
-    caminhos = []
-    subdominios_vivos = []
-    if autorizado_para_scan_ativo:
-        alvo_scan = ip if ip else dominio
-        log("Escaneando portas com banner grabbing (autorizado)...")
-        portas_ativas = escanear_portas(alvo_scan)
+    if ip and autorizado_para_scan_ativo:
+        print("Verificando portas comuns ativamente (autorizado)...")
+        portas_ativas = verificar_portas(ip)
+    elif ip and not autorizado_para_scan_ativo:
+        print("  Scan ativo pulado (sem autorizacao confirmada) - usando so dados passivos.")
 
-        log("Enumerando caminhos/arquivos sensiveis (autorizado)...")
-        caminhos = enumerar_caminhos(f"https://{dominio}")
-
-        if subdominios:
-            log(f"Sondando quais dos {len(subdominios)} subdominios estao vivos (autorizado)...")
-            subdominios_vivos = sondar_lista(subdominios)
-    else:
-        log("  Checagens ativas puladas (sem autorizacao) - usando so dados passivos.")
-
-    # Junta portas passivas (Shodan, so o numero) com ativas (com banner),
-    # sem duplicar. O banner do scan ativo tem prioridade sobre o vazio.
-    portas_map = {p: "" for p in portas_passivas}
-    for item in portas_ativas:
-        portas_map[item["porta"]] = item["banner"]
-    portas = [
-        {"porta": p, "banner": portas_map[p]} for p in sorted(portas_map)
-    ]
+    # junta as duas fontes sem duplicar
+    portas = sorted(set(portas_passivas) | set(portas_ativas))
 
     cves_traduzidos = []
     if cves_brutos:
-        log(f"Traduzindo {len(cves_brutos)} CVE(s) encontrado(s) (pode demorar um pouco)...")
+        print(f"Traduzindo {len(cves_brutos)} CVE(s) encontrado(s) (pode demorar um pouco)...")
         cves_traduzidos = traduzir_cves(cves_brutos)
 
     return {
         "dominio": dominio,
         "ip": ip if ip else "nao identificado",
         "subdominios": subdominios,
-        "subdominios_vivos": subdominios_vivos,
         "server_header": headers.get("Server", "nao informado"),
         "portas": portas,
         "cves": cves_traduzidos,
-        "caminhos": caminhos,
-        "headers_seg": headers_seg,
-        "tls": tls,
-        "scan_ativo_feito": autorizado_para_scan_ativo,
+        "achados": achados,
     }
-
 
 def _tabela_estilo_padrao(tabela: Table) -> Table:
     """Aplica o estilo visual padrao usado em todas as tabelas do relatorio."""
