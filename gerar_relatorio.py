@@ -111,23 +111,6 @@ def coletar_dados(dominio: str, autorizado_para_scan_ativo: bool = False) -> dic
         "achados": achados,
     }
 
-def _tabela_estilo_padrao(tabela: Table) -> Table:
-    """Aplica o estilo visual padrao usado em todas as tabelas do relatorio."""
-    tabela.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2c3e50")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-                ("FONTSIZE", (0, 0), (-1, -1), 9),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f2f4f6")]),
-            ]
-        )
-    )
-    return tabela
-
-
 def gerar_pdf(dados: dict, caminho_saida: str) -> None:
     """Gera o PDF com os dados coletados sobre o dominio."""
     doc = SimpleDocTemplate(
@@ -141,106 +124,88 @@ def gerar_pdf(dados: dict, caminho_saida: str) -> None:
     story.append(Spacer(1, 12))
 
     # --- Resumo ---
+    achados = dados.get("achados", [])
+    contagem = {g: 0 for g in CORES_GRAVIDADE}
+    for a in achados:
+        contagem[a["gravidade"]] += 1
+
     story.append(Paragraph("Resumo", styles["Heading2"]))
-    modo = "ativo + passivo" if dados["scan_ativo_feito"] else "somente passivo"
     resumo = (
-        f"Tipo de verificacao: {modo}<br/>"
-        f"IP encontrado: {dados['ip']}<br/>"
-        f"Servidor identificado: {dados['server_header']}<br/>"
-        f"Subdominios listados: {len(dados['subdominios'])}"
-        f" (vivos: {len(dados['subdominios_vivos'])})<br/>"
+        f"IP encontrado: {escape(str(dados['ip']))}<br/>"
+        f"Servidor identificado: {escape(str(dados['server_header']))}<br/>"
+        f"Subdominios encontrados: {len(dados['subdominios'])}<br/>"
         f"Portas abertas conhecidas: {len(dados['portas'])}<br/>"
-        f"Caminhos sensiveis encontrados: {len(dados['caminhos'])}<br/>"
-        f"Headers de seguranca ausentes: {len(dados['headers_seg']['ausentes'])}<br/>"
-        f"Vulnerabilidades conhecidas (CVEs): {len(dados['cves'])}"
+        f"Vulnerabilidades conhecidas (CVE): {len(dados['cves'])}<br/>"
+        f"Achados de seguranca: {len(achados)} "
+        f"({contagem['ALTA']} alta, {contagem['MEDIA']} media, "
+        f"{contagem['BAIXA']} baixa)"
     )
     story.append(Paragraph(resumo, styles["Normal"]))
     story.append(Spacer(1, 12))
 
-    # --- Portas (agora com o servico detectado via banner) ---
+    # --- Achados de seguranca (checks.py) ---
+    story.append(Paragraph("Achados de seguranca", styles["Heading2"]))
+    if achados:
+        for a in achados:
+            cor = CORES_GRAVIDADE[a["gravidade"]]
+            bloco = [
+                Paragraph(
+                    f'<font color="{cor}"><b>[{a["gravidade"]}]</b></font> '
+                    f'<b>{escape(a["titulo"])}</b>',
+                    styles["Normal"],
+                ),
+                Paragraph(f"<b>O que e:</b> {escape(a['o_que_e'])}", styles["Normal"]),
+                Paragraph(
+                    f"<b>Por que importa:</b> {escape(a['por_que_importa'])}",
+                    styles["Normal"],
+                ),
+                Paragraph(
+                    f"<b>Como corrigir:</b> {escape(a['como_corrigir'])}",
+                    styles["Normal"],
+                ),
+                Spacer(1, 10),
+            ]
+            story.append(KeepTogether(bloco))
+    else:
+        story.append(
+            Paragraph(
+                "Nenhum problema foi encontrado nas checagens realizadas "
+                "(certificado SSL, headers de seguranca, SPF e DMARC). "
+                "Isso nao cobre todos os tipos de falha possiveis.",
+                styles["Normal"],
+            )
+        )
+        story.append(Spacer(1, 8))
+
+    # --- Portas ---
     if dados["portas"]:
         story.append(Paragraph("Portas abertas", styles["Heading2"]))
-        linhas = [["Porta", "O que significa", "Detectado no servidor"]]
-        for item in dados["portas"]:
-            porta = item["porta"]
-            banner = item["banner"] if item["banner"] else "-"
-            linhas.append([str(porta), explicar_porta(porta), banner])
-        tabela = Table(linhas, colWidths=[1.6 * cm, 7.4 * cm, 6 * cm])
-        story.append(_tabela_estilo_padrao(tabela))
+        linhas = [["Porta", "O que significa"]]
+        for porta in dados["portas"]:
+            linhas.append([str(porta), explicar_porta(porta)])
+        tabela = Table(linhas, colWidths=[3 * cm, 12 * cm])
+        tabela.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2c3e50")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+                    ("FONTSIZE", (0, 0), (-1, -1), 9),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ]
+            )
+        )
+        story.append(tabela)
         story.append(Spacer(1, 12))
-
-    # --- Caminhos / arquivos sensiveis expostos ---
-    if dados["caminhos"]:
-        story.append(Paragraph("Arquivos e caminhos sensiveis expostos", styles["Heading2"]))
-        story.append(
-            Paragraph(
-                "Estes caminhos responderam de forma relevante. Um 200 significa "
-                "que o recurso abriu publicamente; 401/403 indicam que ele existe "
-                "mas esta protegido (ainda assim revela sua presenca).",
-                styles["Normal"],
-            )
-        )
-        story.append(Spacer(1, 6))
-        linhas = [["Caminho", "Situacao", "Tamanho"]]
-        for item in dados["caminhos"]:
-            linhas.append([f"/{item['caminho']}", item["significado"], f"{item['tamanho']} b"])
-        tabela = Table(linhas, colWidths=[7 * cm, 5.5 * cm, 2.5 * cm])
-        story.append(_tabela_estilo_padrao(tabela))
-        story.append(Spacer(1, 12))
-
-    # --- Configuracao TLS ---
-    story.append(Paragraph("Configuracao TLS (HTTPS)", styles["Heading2"]))
-    tls = dados["tls"]
-    if not tls.get("disponivel"):
-        story.append(
-            Paragraph(
-                f"Nao foi possivel avaliar o TLS deste dominio ({tls.get('erro', 'sem detalhe')}).",
-                styles["Normal"],
-            )
-        )
-    else:
-        texto_tls = (
-            f"Versao aceita: {tls.get('versao') or 'nao identificada'}<br/>"
-            f"Cifra: {tls.get('cifra') or 'nao identificada'}<br/>"
-            f"Certificado emitido por: {tls.get('emissor') or 'nao identificado'}<br/>"
-            f"Certificado expira em: {tls.get('expira_em') or 'nao identificado'}"
-        )
-        story.append(Paragraph(texto_tls, styles["Normal"]))
-        for aviso in tls.get("avisos", []):
-            story.append(Paragraph(f"<b>Atencao:</b> {aviso}", styles["Normal"]))
-    story.append(Spacer(1, 12))
-
-    # --- Headers de seguranca ---
-    story.append(Paragraph("Headers de seguranca", styles["Heading2"]))
-    ausentes = dados["headers_seg"]["ausentes"]
-    if not ausentes:
-        story.append(
-            Paragraph(
-                "Todos os headers de seguranca avaliados estao presentes. Otimo.",
-                styles["Normal"],
-            )
-        )
-    else:
-        story.append(
-            Paragraph(
-                f"{len(ausentes)} header(s) de seguranca ausente(s) - cada um "
-                f"deixa uma porta aberta pra um tipo de ataque:",
-                styles["Normal"],
-            )
-        )
-        story.append(Spacer(1, 6))
-        linhas = [["Header ausente", "Risco de nao ter"]]
-        for item in ausentes:
-            linhas.append([item["header"], item["risco"]])
-        tabela = Table(linhas, colWidths=[5 * cm, 10 * cm])
-        story.append(_tabela_estilo_padrao(tabela))
-    story.append(Spacer(1, 12))
 
     # --- CVEs ---
-    story.append(Paragraph("Vulnerabilidades conhecidas (CVEs)", styles["Heading2"]))
+    story.append(Paragraph("Vulnerabilidades encontradas", styles["Heading2"]))
     if dados["cves"]:
         for cve in dados["cves"]:
-            texto = f"<b>{cve['id']}</b> (gravidade: {cve['gravidade']})<br/>{cve['descricao']}"
+            texto = (
+                f"<b>{escape(cve['id'])}</b> (gravidade: {escape(cve['gravidade'])})"
+                f"<br/>{escape(cve['descricao'])}"
+            )
             story.append(Paragraph(texto, styles["Normal"]))
             story.append(Spacer(1, 8))
     else:
@@ -256,30 +221,8 @@ def gerar_pdf(dados: dict, caminho_saida: str) -> None:
         )
         story.append(Spacer(1, 8))
 
-    # --- Subdominios vivos (o que a sondagem ativa confirmou) ---
-    if dados["subdominios_vivos"]:
-        story.append(Paragraph("Subdominios vivos", styles["Heading2"]))
-        story.append(
-            Paragraph(
-                "Estes subdominios responderam de verdade (resolvem em DNS). Sao "
-                "a superficie de ataque real - vale olhar cada um, principalmente "
-                "os de staging/dev/admin esquecidos.",
-                styles["Normal"],
-            )
-        )
-        story.append(Spacer(1, 6))
-        linhas = [["Subdominio", "IP", "HTTP", "Servidor / titulo"]]
-        for item in dados["subdominios_vivos"]:
-            status = str(item["status"]) if item["status"] is not None else "-"
-            contexto = item["servidor"]
-            if item["titulo"]:
-                contexto = f"{contexto} ({item['titulo']})" if contexto else item["titulo"]
-            linhas.append([item["subdominio"], item["ip"], status, contexto or "-"])
-        tabela = Table(linhas, colWidths=[6 * cm, 3.5 * cm, 1.5 * cm, 4 * cm])
-        story.append(_tabela_estilo_padrao(tabela))
-        story.append(Spacer(1, 12))
-    elif dados["subdominios"]:
-        # tem subdominios listados mas nao sondamos (sem autorizacao) ou nenhum vivo
+    # --- Subdominios (amostra, pra nao estourar o relatorio) ---
+    if dados["subdominios"]:
         story.append(Paragraph("Subdominios encontrados (amostra)", styles["Heading2"]))
         amostra = ", ".join(dados["subdominios"][:20])
         if len(dados["subdominios"]) > 20:
@@ -288,6 +231,7 @@ def gerar_pdf(dados: dict, caminho_saida: str) -> None:
 
     doc.build(story)
     print(f"\nRelatorio salvo em: {caminho_saida}")
+
 
 
 def normalizar_dominio(entrada: str) -> str:
