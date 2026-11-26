@@ -238,8 +238,9 @@ def normalizar_dominio(entrada: str) -> str:
     """
     Limpa a entrada da pessoa pra extrair so o dominio.
 
-    Aceita que alguem cole a URL inteira (com https://, barra no final,
-    caminho depois etc.) e devolve so o dominio puro. Ex:
+    Aceita que alguem cole a URL inteira (com https://, barra no
+    final, caminho depois etc.) e devolve so o dominio puro, que e
+    o que os outros modulos esperam receber. Ex:
       "https://www.exemplo.com.br/pagina" -> "www.exemplo.com.br"
     """
     dominio = entrada.strip()
@@ -261,8 +262,8 @@ if __name__ == "__main__":
 
     resposta = (
         input(
-            "\nVoce confirma que tem autorizacao para verificar este dominio "
-            "ativamente (port scan, arquivos, subdominios)? (sim/nao): "
+            "\nVoce confirma que tem autorizacao para verificar portas "
+            "deste dominio ativamente? (sim/nao): "
         )
         .strip()
         .lower()
@@ -270,7 +271,7 @@ if __name__ == "__main__":
     autorizado = resposta == "sim"
 
     if not autorizado:
-        print("Sem autorizacao confirmada - o relatorio vai usar so dados passivos.\n")
+        print("Sem autorizacao confirmada - o relatorio vai usar so dados passivos (Shodan).\n")
     else:
         print()
 
