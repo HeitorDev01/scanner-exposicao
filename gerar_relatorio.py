@@ -1,12 +1,11 @@
 """
 gerar_relatorio.py
 
-Junta todos os modulos (crt.sh, headers, Shodan, CVEs, port scan, dir enum,
-subdominios, TLS) e gera o relatorio em PDF.
-
-As checagens ativas (port scan, dir enum, subdominios) so rodam com
-autorizacao confirmada; as leves (headers, TLS) rodam sempre.
+Passo 4 do projeto: junta o que os tres modulos anteriores fazem
+(subdomain_finder, http_info, translator) e gera um relatorio em
+PDF, em portugues simples, pronto pra entregar pro dono do site.
 """
+
 
 import socket
 
