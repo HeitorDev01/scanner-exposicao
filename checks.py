@@ -208,3 +208,118 @@ def analisar_certificado(info: dict) -> list[dict]:
             )
         ]
     return []
+
+# ----------------------------------------------------------------------
+# 2. HEADERS DE SEGURANCA
+# ----------------------------------------------------------------------
+
+def analisar_headers(headers: dict, status_https: str) -> list[dict]:
+    """
+    Procura headers de seguranca que deveriam existir e nao existem.
+
+    status_https vem da checagem do certificado. O HSTS so faz sentido
+    (e so e enviado) quando o HTTPS funciona, entao so cobramos esse
+    header quando o status e "ok" - assim evitamos falso alarme.
+    """
+    if not headers:
+        return []  # o site nao respondeu, nao ha o que analisar
+
+    h = {chave.lower(): valor for chave, valor in headers.items()}
+    csp = h.get("content-security-policy", "")
+    achados = []
+
+    if status_https == "ok" and "strict-transport-security" not in h:
+        achados.append(
+            _achado(
+                "MEDIA",
+                "Header HSTS ausente",
+                "O site nao instrui o navegador a usar sempre HTTPS "
+                "(header Strict-Transport-Security).",
+                "Um atacante na mesma rede do visitante (Wi-Fi publico, por "
+                "exemplo) pode forcar o acesso sem criptografia e interceptar dados.",
+                "Adicione o header: Strict-Transport-Security: "
+                "max-age=31536000; includeSubDomains",
+            )
+        )
+
+    if not csp:
+        achados.append(
+            _achado(
+                "MEDIA",
+                "Content-Security-Policy ausente",
+                "O site nao define uma politica sobre quais scripts e "
+                "recursos o navegador pode carregar.",
+                "E a principal defesa contra XSS: sem ela, se um atacante "
+                "conseguir injetar um script na pagina, o navegador executa.",
+                "Comece com uma politica simples, por exemplo: "
+                "Content-Security-Policy: default-src 'self' (e ajuste "
+                "conforme os recursos que o site realmente usa).",
+            )
+        )
+
+    if "x-frame-options" not in h and "frame-ancestors" not in csp.lower():
+        achados.append(
+            _achado(
+                "BAIXA",
+                "Protecao contra clickjacking ausente",
+                "O site pode ser exibido dentro de um iframe em outro site.",
+                "Um atacante pode esconder o seu site atras de uma pagina falsa "
+                "e enganar o visitante para clicar em botoes sem perceber.",
+                "Adicione o header: X-Frame-Options: SAMEORIGIN",
+            )
+        )
+
+    if "x-content-type-options" not in h:
+        achados.append(
+            _achado(
+                "BAIXA",
+                "Header X-Content-Type-Options ausente",
+                "O navegador pode tentar 'adivinhar' o tipo de arquivos "
+                "enviados pelo site.",
+                "Isso pode fazer um arquivo inofensivo ser tratado como script "
+                "em certos ataques de upload.",
+                "Adicione o header: X-Content-Type-Options: nosniff",
+            )
+        )
+
+    if "referrer-policy" not in h:
+        achados.append(
+            _achado(
+                "BAIXA",
+                "Referrer-Policy ausente",
+                "O site nao controla quanta informacao da URL e enviada "
+                "para outros sites quando o visitante clica num link.",
+                "Enderecos internos (com ids, tokens ou nomes de pagina "
+                "sensiveis) podem vazar para sites de terceiros.",
+                "Adicione o header: Referrer-Policy: strict-origin-when-cross-origin",
+            )
+        )
+
+    servidor = h.get("server", "")
+    if re.search(r"\d+\.\d+", servidor):
+        achados.append(
+            _achado(
+                "BAIXA",
+                "Versao do servidor exposta",
+                f"O site informa publicamente o software e a versao ({servidor}).",
+                "Facilita a vida do atacante: ele sabe exatamente quais falhas "
+                "conhecidas procurar para essa versao.",
+                "Configure o servidor para esconder a versao (no Apache: "
+                "ServerTokens Prod; no Nginx: server_tokens off) e mantenha o "
+                "software sempre atualizado.",
+            )
+        )
+
+    if "x-powered-by" in h:
+        achados.append(
+            _achado(
+                "BAIXA",
+                "Tecnologia do site exposta (X-Powered-By)",
+                f"O site informa a tecnologia que usa ({h['x-powered-by']}).",
+                "Entrega ao atacante uma pista sobre quais ataques tentar.",
+                "Remova o header X-Powered-By na configuracao do servidor "
+                "ou da aplicacao.",
+            )
+        )
+
+    return achados
