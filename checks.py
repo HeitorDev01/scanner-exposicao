@@ -23,3 +23,10 @@ navegador ou um servidor de e-mail ja fazem (abrir a pagina HTTPS e
 consultar DNS publico). Nao e varredura de portas nem tentativa de
 exploracao.
 """
+import re
+import socket
+import ssl
+import time
+
+import dns.exception
+import dns.resolver
