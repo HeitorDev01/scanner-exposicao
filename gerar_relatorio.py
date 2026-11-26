@@ -8,9 +8,17 @@ PDF, em portugues simples, pronto pra entregar pro dono do site.
 
 
 import socket
+from xml.sax.saxutils import escape
 
 from reportlab.lib.pagesizes import A4
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+    KeepTogether,
+)
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib import colors
 from reportlab.lib.units import cm
@@ -19,14 +27,16 @@ import requests
 from subdomain_finder import find_subdomains
 from http_info import resolve_ip, get_http_headers, get_internetdb_info
 from translator import explicar_porta, traduzir_cves
-from port_scanner import escanear as escanear_portas
-from dir_enum import enumerar as enumerar_caminhos
-from subdomain_probe import sondar_lista
-from tls_headers import analisar_headers, analisar_tls
+from active_scan import verificar_portas
+from checks import executar_checagens
 
-# Varios modulos ativos usam verify=False (pra nao perder alvo por
-# certificado quebrado). Isso silencia o aviso repetido do urllib3.
-requests.packages.urllib3.disable_warnings()
+# cor de cada nivel de gravidade no relatorio
+CORES_GRAVIDADE = {
+    "ALTA": "#c0392b",
+    "MEDIA": "#d35400",
+    "BAIXA": "#9a7d0a",
+    "INFO": "#2c3e50",
+}
 
 
 def coletar_dados(dominio: str, autorizado_para_scan_ativo: bool = False, log=print) -> dict:
