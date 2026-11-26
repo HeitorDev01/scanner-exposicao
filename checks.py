@@ -323,3 +323,41 @@ def analisar_headers(headers: dict, status_https: str) -> list[dict]:
         )
 
     return achados
+
+# ----------------------------------------------------------------------
+# 3. E-MAIL: SPF E DMARC
+# ----------------------------------------------------------------------
+
+def _consultar_txt(nome: str) -> list[str]:
+    """Devolve os registros TXT de um nome DNS (lista vazia se nao existir)."""
+    try:
+        respostas = dns.resolver.resolve(nome, "TXT", lifetime=8)
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        return []
+    return [b"".join(r.strings).decode("utf-8", "replace") for r in respostas]
+
+
+def coletar_registros_email(dominio: str) -> dict:
+    """
+    Consulta no DNS publico os registros SPF e DMARC do dominio.
+
+    SPF e DMARC ficam no dominio principal, nao em "www.", entao
+    se a pessoa digitou www.exemplo.com.br consultamos exemplo.com.br.
+    """
+    dominio_email = dominio[4:] if dominio.startswith("www.") else dominio
+    resultado = {"dominio": dominio_email, "spf": None, "dmarc": None, "erro": None}
+
+    try:
+        for texto in _consultar_txt(dominio_email):
+            if texto.lower().startswith("v=spf1"):
+                resultado["spf"] = texto
+                break
+        for texto in _consultar_txt(f"_dmarc.{dominio_email}"):
+            if texto.lower().startswith("v=dmarc1"):
+                resultado["dmarc"] = texto
+                break
+    except dns.exception.DNSException as erro:
+        # timeout, servidor DNS fora do ar... NAO e o mesmo que "nao existe"
+        resultado["erro"] = str(erro) or type(erro).__name__
+
+    return resultado
