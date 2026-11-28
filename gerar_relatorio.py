@@ -277,4 +277,4 @@ if __name__ == "__main__":
 
     dados_coletados = coletar_dados(dominio_alvo, autorizado_para_scan_ativo=autorizado)
     nome_arquivo = f"relatorio_{dominio_alvo.replace('.', '_')}.pdf"
-    gerar_pdf(dados_coletados, nome_arquivo)
+    gerar_pdf(dados_coletados, nome_arquivo
